@@ -12,5 +12,6 @@ func diskBlock(path, icon string) string {
 	}
 	free := s.Bfree * uint64(s.Bsize) / (1 << 30)
 	total := s.Blocks * uint64(s.Bsize) / (1 << 30)
-	return wal(fmt.Sprintf("%s %d/%dGB", icon, free, total))
+	used := total - free
+	return wal(fmt.Sprintf("%s %d/%dGB", icon, used, total))
 }
