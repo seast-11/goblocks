@@ -35,15 +35,23 @@ func readCPUStat() cpuStat {
 	return cpuStat{}
 }
 
-var prevCPU cpuStat
-
-func cpuBlock() string {
-	cur := readCPUStat()
-	dtotal := cur.total - prevCPU.total
-	didle := cur.idle - prevCPU.idle
-	prevCPU = cur
-	if dtotal == 0 {
-		return wal("󰻠   0%")
+// newCPUBlock returns a cpu block that owns its previous-sample state.
+// The closure captures prev, so the block is goroutine-local: no globals.
+func newCPUBlock() func() string {
+	prev := readCPUStat()
+	return func() string {
+		cur := readCPUStat()
+		if cur.total < prev.total { // /proc/stat counter reset (suspend/boot)
+			prev = cur
+			return wal("󰻠   0%")
+		}
+		dtotal := cur.total - prev.total
+		didle := cur.idle - prev.idle
+		prev = cur
+		if dtotal == 0 {
+			return wal("󰻠   0%")
+		}
+		pct := float64(dtotal-didle) / float64(dtotal) * 100
+		return wal(fmt.Sprintf("󰻠 %.1f%%", pct))
 	}
-	return wal(fmt.Sprintf("󰻠%3d%%", 100*(dtotal-didle)/dtotal))
 }

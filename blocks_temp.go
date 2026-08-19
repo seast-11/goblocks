@@ -3,12 +3,17 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 )
 
-func cpuTempRead() (float64, bool) {
+// Known hwmon name prefixes for CPU temperature sensors
+var cpuHwmonNames = []string{"k10temp", "coretemp", "cpu_thermal", "cpu"}
+
+// Known hwmon name prefixes for GPU temperature sensors
+var gpuHwmonNames = []string{"amdgpu", "nvidia", "i915", "gpu", "gpu_thermal"}
+
+func readHwmonAny(nameCandidates []string) (float64, bool) {
 	entries, err := os.ReadDir("/sys/class/hwmon")
 	if err != nil {
 		return 0, false
@@ -16,7 +21,18 @@ func cpuTempRead() (float64, bool) {
 	for _, e := range entries {
 		base := "/sys/class/hwmon/" + e.Name()
 		nameBytes, err := os.ReadFile(base + "/name")
-		if err != nil || strings.TrimSpace(string(nameBytes)) != "coretemp" {
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSpace(string(nameBytes))
+		matched := false
+		for _, cand := range nameCandidates {
+			if name == cand || strings.HasPrefix(name, cand) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			continue
 		}
 		data, err := os.ReadFile(base + "/temp1_input")
@@ -32,49 +48,29 @@ func cpuTempRead() (float64, bool) {
 	return 0, false
 }
 
-func gpuTempRead() (int, bool) {
-	out, err := exec.Command("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output()
-	if err != nil {
-		return 0, false
-	}
-	v, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		return 0, false
-	}
-	return v, true
-}
-
-func tempIcon(t int) string {
-	switch {
-	case t > 80:
-		return "󱪀"
-	case t > 60:
-		return "󱩿"
-	default:
-		return "󰍛"
-	}
+func tempColor(t int) string {
+	return thresholdColor(t, 60, 80)
 }
 
 func tempBlock() string {
-	var parts []string
+	var segments []string
 
-	if temp, ok := cpuTempRead(); ok {
+	if temp, ok := readHwmonAny(cpuHwmonNames); ok {
 		ti := int(temp)
-		parts = append(parts, fmt.Sprintf("%s %.0f°C", tempIcon(ti), temp))
+		segments = append(segments, walFgSegment(tempColor(ti), fmt.Sprintf("cpu:%.0f°C", temp)))
 	}
 
-	if temp, ok := gpuTempRead(); ok {
-		icon := "󰢮"
-		if temp > 80 {
-			icon = "󱪀"
-		} else if temp > 60 {
-			icon = "󱩿"
-		}
-		parts = append(parts, fmt.Sprintf("%s %d°C", icon, temp))
+	if temp, ok := readHwmonAny(gpuHwmonNames); ok {
+		ti := int(temp)
+		segments = append(segments, walFgSegment(tempColor(ti), fmt.Sprintf("gpu:%d°C", ti)))
 	}
 
-	if len(parts) == 0 {
+	if len(segments) == 0 {
 		return ""
 	}
-	return wal(strings.Join(parts, "  "))
+
+	// so it looks handsome in the bar and has a space on the right side as well
+	segments = append(segments, "")
+
+	return strings.Join(segments, " ")
 }

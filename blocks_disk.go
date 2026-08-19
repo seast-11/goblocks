@@ -10,8 +10,13 @@ func diskBlock(path, icon string) string {
 	if err := syscall.Statfs(path, &s); err != nil {
 		return wal(icon + " ?")
 	}
-	free := s.Bfree * uint64(s.Bsize) / (1 << 30)
-	total := s.Blocks * uint64(s.Bsize) / (1 << 30)
+	free := s.Bfree
+	total := s.Blocks
 	used := total - free
-	return wal(fmt.Sprintf("%s %d/%dGB", icon, used, total))
+	pct := 100 * used / total
+	fg := thresholdColor(int(pct), 40, 70)
+	if fg == ColorGreen {
+		return wal(fmt.Sprintf("%s %d%%", icon, pct))
+	}
+	return walFg(fg, fmt.Sprintf("%s %d%%", icon, pct))
 }

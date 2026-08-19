@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"log"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -10,61 +15,82 @@ func main() {
 	debugMode := flag.Bool("D", false, "pass switch to write to console instead of xsetroot")
 	flag.Parse()
 
-	const tick = time.Second
+	setupLogging(*debugMode)
+	loadConfig()
+	// One-time wal color pull: walBG/walFG are set before any block
+	// goroutine starts and never written again, so they are read-only
+	// for the life of the program.
+	loadWalColors()
 
-	// prime cpu and net and load pywals
-	prevCPU = readCPUStat()
-	prevNet = readNetStat()
-	refreshWalColors()
-
-	blocks := []*Block{
-		{interval: 5 * time.Second, fetch: cmusBlock},
-		{interval: 5 * time.Second, fetch: netBlock},
-		{interval: 5 * time.Second, fetch: tempBlock},
-		{interval: 5 * time.Second, fetch: cpuBlock},
-		{interval: 5 * time.Second, fetch: memBlock},
-		{interval: 60 * time.Second, fetch: func() string { return diskBlock("/", "󰌽") }},
-		{interval: 60 * time.Second, fetch: func() string { return diskBlock("/home", "󰋜") }},
-		{interval: 60 * time.Second, fetch: pacCacheBlock},
-		{interval: 60 * time.Minute, fetch: pacUpdatesBlock},
-		{interval: 2 * time.Second, fetch: volBlock},
-		{interval: 5 * time.Second, fetch: dateBlock},
-		{interval: 5 * time.Second, fetch: inetBlock},
+	allBlocks := []*Block{
+		{"cmus", 5 * time.Second, cmusBlock},
+		{"network", 5 * time.Second, newNetBlock()},
+		{"ai", 5 * time.Second, aiBlock},
+		{"temperature", 5 * time.Second, tempBlock},
+		{"cpu", 5 * time.Second, newCPUBlock()},
+		{"memory", 5 * time.Second, memBlock},
+		{"swap", 5 * time.Second, swapBlock},
+		{"disk_root", 60 * time.Second, func() string { return diskBlock("/", "󰌽") }},
+		{"disk_home", 60 * time.Second, func() string { return diskBlock("/home", "󰋜") }},
+		{"pac_cache", 60 * time.Second, pacCacheBlock},
+		{"pac_updates", 60 * time.Minute, pacUpdatesBlock},
+		{"volume", 2 * time.Second, volBlock},
+		{"date", 5 * time.Second, dateBlock},
+		{"internet", 5 * time.Second, newInetBlock()},
 	}
 
-	parts := make([]string, len(blocks))
-
-	for i, b := range blocks {
-		b.last = b.fetch()
-		parts[i] = b.last
-	}
-	setRoot(*debugMode, strings.Join(parts, "|"))
-
-	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
-
-	walElapsed := time.Duration(0)
-	walInterval := 60 * time.Second
-
-	for range ticker.C {
-		// periodically refresh pywals
-		walElapsed += tick
-		if walElapsed >= walInterval {
-			refreshWalColors()
-			walElapsed = 0
+	// Stable output order: the slice, not the map, drives rendering.
+	order := make([]string, 0, len(allBlocks))
+	enabled := make([]*Block, 0, len(allBlocks))
+	for _, b := range allBlocks {
+		if blockEnabled(b.name) {
+			order = append(order, b.name)
+			enabled = append(enabled, b)
 		}
+	}
+	log.Printf("started: %d/%d blocks enabled", len(enabled), len(allBlocks))
 
-		// loop forever on blocks and fetch when interval for block is breached
-		for i, b := range blocks {
-			b.elapsed += tick
-			if b.elapsed >= b.interval {
-				b.last = b.fetch()
-				b.elapsed = 0
-				parts[i] = b.last
+	// Buffered so blocks never block on the mux (it may be mid-setRoot).
+	updates := make(chan blockUpdate, len(enabled))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	for _, b := range enabled {
+		go b.run(ctx, updates)
+	}
+
+	parts := make(map[string]string)
+	lastOut := ""
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	// Mux: the only goroutine that renders or touches the root window.
+	for {
+		select {
+		case u := <-updates:
+			parts[u.name] = u.text
+			out := render(order, parts)
+			if out != lastOut {
+				lastOut = out
+				setRoot(*debugMode, out)
 			}
-		}
 
-		// update with latest and greatest
-		setRoot(*debugMode, strings.Join(parts, "|"))
+		case sig := <-sigCh:
+			log.Printf("goblocks: received %v, restoring root name", sig)
+			cancel()
+			setRoot(*debugMode, "") // restore the root window name
+			return
+		}
 	}
+}
+
+// render joins block texts in stable order. Blocks that haven't reported
+// yet render as "" until their first update lands.
+func render(order []string, parts map[string]string) string {
+	out := make([]string, 0, len(order))
+	for _, name := range order {
+		out = append(out, parts[name])
+	}
+	return strings.Join(out, BlockSeparator)
 }

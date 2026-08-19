@@ -1,0 +1,4 @@
+# Build artifacts — the Makefile builds straight into $(BINDIR), so the
+# source tree should never contain a binary.
+/dwmblocks
+/goblocks

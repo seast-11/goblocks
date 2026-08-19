@@ -16,7 +16,7 @@ func pacUpdatesBlock() string {
 	}
 
 	if count > 0 {
-		return wal(fmt.Sprintf("󰊠 %d updates", count))
+		return walFg(ColorRed, fmt.Sprintf("󰊠 %d", count))
 	}
-	return wal("󰄳 up to date")
+	return walFg(ColorGreen, "󰄳")
 }

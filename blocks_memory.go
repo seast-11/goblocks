@@ -31,8 +31,6 @@ func memBlock() string {
 		return wal("󰍛 ?")
 	}
 	used := total - avail
-	pct := 100 * used / total
 	usedGB := float64(used) / (1 << 20)
-	totalGB := float64(total) / (1 << 20)
-	return wal(fmt.Sprintf("󰍛 %d%% (%.1f / %.1fGB)", pct, usedGB, totalGB))
+	return wal(fmt.Sprintf("󰍛 %.1fGB", usedGB))
 }

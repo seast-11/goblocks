@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"os"
+	"log"
 	"os/exec"
 )
 
@@ -22,9 +22,9 @@ func humanBytes(b uint64) string {
 func setRoot(debug bool, blocks string) {
 	if debug {
 		fmt.Println(blocks)
-	} else {
-		if err := exec.Command("xsetroot", "-name", blocks).Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "xsetroot:", err)
-		}
+		return
+	}
+	if err := exec.Command("xsetroot", "-name", blocks).Run(); err != nil {
+		log.Printf("xsetroot: %v", err)
 	}
 }

@@ -5,5 +5,5 @@ import (
 )
 
 func dateBlock() string {
-	return wal(time.Now().Format("Mon 02 Jan 15:04:05"))
+	return wal(time.Now().Format("3:04 PM"))
 }
